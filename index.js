@@ -112,7 +112,19 @@ const verifyUser = async(req,res,next) => {
 
     //FIND ALL USERS
     app.get('/users', verifyFirebaseToken, verifyAdmin, async(req,res) => {
-      const result = await userCollection.find().toArray();
+      const searchText = req.query.search;
+      const query = {}
+
+      if(searchText){
+        // query.name = {$regex: searchText, $options: 'i'}
+
+        query.$or = [
+          {name: {$regex: searchText, $options: 'i'}},
+          {email: {$regex: searchText, $options: 'i'}}
+        ]
+      }
+      
+      const result = await userCollection.find(query).sort({createdAt: -1}).toArray();
       res.send(result);
     })
 
