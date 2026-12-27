@@ -27,14 +27,13 @@ app.get('/', (req, res) => {
 
 const verifyFirebaseToken = async ( req, res, next ) => {
     const authorization = req.headers.authorization;
-    console.log(authorization)
     
     if(!authorization || !authorization.startsWith('Bearer ')){
       return res.status(401).send({message: "unauthorized access"})
     }
 
     try{
-      const token = authorization.split(' ')[1]
+      const token = authorization.split(' ')[1];
       const decoded = await getAuth().verifyIdToken(token);
       console.log("Inside token", decoded);
       req.token_email = decoded.email;
@@ -53,7 +52,7 @@ async function connectToMongoDB() {
     const userCollection = myDB.collection("users");
     const parcelCollection = myDB.collection("orders");
     const paymentCollection = myDB.collection("payments");
-
+    const customerOrderCollection = myDB.collection("clientOrders")
 
   //VERIFY ADMIN
   const verifyAdmin = async (req,res,next) => {
@@ -116,8 +115,6 @@ const verifyUser = async(req,res,next) => {
       const query = {}
 
       if(searchText){
-        // query.name = {$regex: searchText, $options: 'i'}
-
         query.$or = [
           {name: {$regex: searchText, $options: 'i'}},
           {email: {$regex: searchText, $options: 'i'}}
@@ -192,8 +189,8 @@ const verifyUser = async(req,res,next) => {
       })
 
     //FIND BOOKS
-    app.get('/books', verifyFirebaseToken, async(req,res) => {
-      const {email} = req.query;
+    app.get('/books', verifyFirebaseToken, verifyLibrarian, async(req,res) => {
+      const {email,search} = req.query;
       const query = {};
 
       if(email){
@@ -203,19 +200,46 @@ const verifyUser = async(req,res,next) => {
         }
       }
 
+      if(search){
+          query.$or = [
+          {bookName: {$regex: search, $options: 'i'}},
+          {authorName: {$regex: search, $options: 'i'}}
+        ]
+      }
+
       const result = await bookCollection.find(query).toArray();
       res.send(result);
     })
 
     //ALL BOOKS DISPLAY TO CLIENT
     app.get('/books/public', async(req,res) => {
-      const result = await bookCollection.find().toArray();
+      const searchText = req.query.search;
+      const query = {};
+
+      if(searchText){
+          query.$or = [
+            {bookName: {$regex: searchText, $options: 'i'}},
+            {authorName: {$regex: searchText, $options: 'i'}}
+        ]
+      }
+
+      const result = await bookCollection.find(query).toArray();
       res.send(result)
     })
 
     //ADMIN BOOKS
     app.get('/books/admin', verifyFirebaseToken, verifyAdmin, async(req,res)=>{
-      const result = await bookCollection.find().toArray();
+      const searchText = req.query.search;
+      const query = {}
+
+      if(searchText){
+        query.$or = [
+          {bookName: {$regex: searchText, $options: 'i'}},
+          {authorName: {$regex: searchText, $options: 'i'}}
+        ]
+      }
+
+      const result = await bookCollection.find(query).toArray();
       res.send(result)
     })
 
@@ -230,7 +254,6 @@ const verifyUser = async(req,res,next) => {
 
     //UNPUBLISH BOOKS
     app.patch('/books/:id/unpublish', verifyFirebaseToken, verifyLibrarian, async(req,res) => {
-      const book = req.body
       const id = req.params.id;
       const query = { _id: new ObjectId(id) };
       const update = {
@@ -257,7 +280,7 @@ const verifyUser = async(req,res,next) => {
 
     //FIND BOOKS FOR HOME PAGE
     app.get('/books/home', async(req,res)=>{
-      const books = await bookCollection.find().limit(6).sort({publishedAt: -1}).toArray();
+      const books = await bookCollection.find({status: 'published'}).sort({publishedAt: -1}).limit(6).toArray();
       res.send(books);
     })
 
@@ -274,6 +297,7 @@ const verifyUser = async(req,res,next) => {
       const order = req.body;
       order.createdAt = new Date();
       order.status = 'unpaid';
+      order.deliveryStatus = 'pending';
 
       const doc = await parcelCollection.insertOne(order)
       res.send(doc)
@@ -303,6 +327,19 @@ const verifyUser = async(req,res,next) => {
       res.send(result)
     })
 
+    const orderUpdate = async(transactionId,deliveryStatus) => {
+        const query = await parcelCollection.findOne({
+          transactionId: transactionId
+        })
+        const update = {
+          $set: {
+            deliveryStatus: deliveryStatus
+          }
+        }
+        const result = await parcelCollection.updateOne(query,update)
+        return result
+    }
+
     //DELETE ORDER
     app.delete('/orders/:id', verifyFirebaseToken, verifyUser, async(req,res)=>{
       const id = req.params.id
@@ -329,6 +366,43 @@ const verifyUser = async(req,res,next) => {
 
       const result = await bookCollection.updateOne(query,update);
       res.send(result)
+    })
+
+    //CLIENT ORDERS
+    app.get('/clientOrders', verifyFirebaseToken, verifyAdmin, async(req,res)=>{
+      const result = await customerOrderCollection.find().toArray()
+      res.send(result)
+    })
+
+    //ONE CLIENT ORDER
+    app.get('/clientOrders/:id', verifyFirebaseToken, verifyAdmin, async(req,res)=>{
+      const id = req.params.id
+      const query = {_id: new ObjectId(id)}
+      const result = await customerOrderCollection.findOne(query)
+      res.send(result)
+    })
+
+    app.delete('/clientOrders/:id',verifyFirebaseToken, verifyAdmin, async(req,res)=>{
+      const id = req.params.id;
+      const query = {_id: new ObjectId(id)};
+      const result = await customerOrderCollection.deleteOne(query);
+      res.send(result);
+    })
+
+    //DELIVER CLIENT ORDER
+    app.patch('/clientOrders/:id', verifyFirebaseToken, verifyAdmin, async(req,res)=>{
+      const id = req.params.id
+      const order = req.body;
+      const query = {_id: new ObjectId(id)};
+      const update = {
+        $set: {
+          deliveryStatus: 'delivered'
+        }
+      }
+      const result = await customerOrderCollection.updateOne(query,update)
+      orderUpdate(order.transactionId, 'delivered')
+      res.send(result)
+      console.log(result)
     })
 
     //PAYMENT RELATED APIS
@@ -414,12 +488,29 @@ const verifyUser = async(req,res,next) => {
     }
 
     let parcelResult = null;
-    if (orderId) {
-      parcelResult = await parcelCollection.updateOne(
-        { _id: new ObjectId(orderId) },
-        { $set: { status: "paid", transactionId } }
-      );
-    }
+    let orderResult = null;
+if (orderId) {
+  const orderDoc = {
+    customerName: session.metadata?.customerName,
+    orderName: session.metadata?.orderName,
+    customerEmail: session.customer_email || session.customer_details?.email,
+    parcelId: orderId,
+    transactionId,
+    createdAt: new Date(),
+    deliveryStatus: "pending",
+  };
+
+  orderResult = await customerOrderCollection.updateOne(
+    { transactionId },
+    { $setOnInsert: orderDoc },
+    { upsert: true }
+  );
+
+  parcelResult = await parcelCollection.updateOne(
+    { _id: new ObjectId(orderId), status: { $ne: "paid" } },
+    { $set: { status: "paid", transactionId, deliveryStatus: "pending" } }
+  );
+}
 
     return res.send({
       success: true,
