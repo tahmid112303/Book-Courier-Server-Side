@@ -405,6 +405,107 @@ const verifyUser = async(req,res,next) => {
       console.log(result)
     })
 
+//USER DASHBOARD STATS
+app.get('/delivery-stats/user', verifyFirebaseToken, verifyUser, async (req, res) => {
+  const DELIVERY_STATUSES = ['pending', 'delivered', 'paid', 'unpaid'];
+  const customerEmail = req.query.customerEmail;
+  const query = {};
+
+  if (customerEmail) {
+    query.customerEmail = customerEmail;
+    if (customerEmail !== req.token_email) {
+      return res.status(403).send({ message: "Forbidden Access" });
+    }
+  }
+
+  const pipeline = [];
+
+  if (Object.keys(query).length > 0) {
+    pipeline.push({ $match: query });
+  }
+
+  pipeline.push({
+    $group: {
+      _id: {
+        deliveryStatus: '$deliveryStatus',
+        status: '$status'
+      },
+      count: { $sum: 1 }
+    }
+  });
+
+  const rawResult = await parcelCollection.aggregate(pipeline).toArray();
+  const countByStatus = new Map();
+
+  for (const item of rawResult) {
+    const { deliveryStatus, status } = item._id;
+
+    if (deliveryStatus) {
+      countByStatus.set(deliveryStatus, (countByStatus.get(deliveryStatus) ?? 0) + item.count);
+    }
+
+    if (status) {
+      countByStatus.set(status, (countByStatus.get(status) ?? 0) + item.count);
+    }
+  }
+
+  const result = DELIVERY_STATUSES.map(status => ({
+    _id: status,
+    count: countByStatus.get(status) ?? 0
+  }));
+
+  res.send(result);
+});
+
+//LIBRARIAN DASHBOARD STATS
+app.get('/delivery-stats/librarian', verifyFirebaseToken, verifyLibrarian, async (req,res) => {
+    const DELIVERY_STATUSES = ['published','unpublished'];
+
+    const pipeline = [
+      {
+        $group: {
+          _id: '$status',
+          count: { $sum: 1 }
+        }
+      }
+    ];
+
+    const rawResult = await bookCollection.aggregate(pipeline).toArray();
+
+      const countByStatus = new Map(rawResult.map(item => [item._id, item.count]));
+
+      const result = DELIVERY_STATUSES.map(status => ({
+          _id: status,
+          count: countByStatus.get(status) ?? 0
+  }));
+
+      res.send(result);
+})
+
+//ADMIN DASHBOARD STATS
+app.get('/delivery-stats/admin', verifyFirebaseToken, verifyAdmin, async (req, res) => {
+  const DELIVERY_STATUSES = ['pending','delivered'];
+
+  const pipeline = [
+    {
+      $group: {
+        _id: '$deliveryStatus',
+        count: { $sum: 1 }
+      }
+    }
+  ];
+
+  const rawResult = await customerOrderCollection.aggregate(pipeline).toArray();
+  const countByStatus = new Map(rawResult.map(item => [item._id, item.count]));
+
+  const result = DELIVERY_STATUSES.map(status => ({
+    _id: status,
+    count: countByStatus.get(status) ?? 0
+  }));
+
+  res.send(result);
+});
+
     //PAYMENT RELATED APIS
     app.post('/create-checkout-session', async(req,res)=>{
       const paymentInfo = req.body
