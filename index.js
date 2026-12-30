@@ -3,7 +3,7 @@ require('dotenv').config()
 const cors = require('cors');
 const { MongoClient, ObjectId } = require('mongodb');
 const app = express();
-const port = process.env.PORT;
+const port = process.env.PORT || 9000;
 const { initializeApp, cert } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const decoded = Buffer.from(process.env.FB_SERVICE_KEY,'base64').toString('utf8');
@@ -46,6 +46,9 @@ const verifyFirebaseToken = async ( req, res, next ) => {
 
 
 async function connectToMongoDB() {
+  try {
+    await client.connect();
+    console.log("You successfully connected to MongoDB!");
 
     const myDB = client.db(`${process.env.USER}`);
     const bookCollection = myDB.collection("books");
@@ -658,9 +661,6 @@ if (orderId) {
       res.send(result)
     })
 
-  try {
-    await client.connect();
-    console.log("You successfully connected to MongoDB!");
     return client;
   } catch (err) {
     console.dir(err);
